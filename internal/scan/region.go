@@ -25,7 +25,7 @@ const (
 	maxWait         = 50 * time.Second
 )
 
-type Region struct{ Studio, Gemini string } // each: ok | blocked | error | signin
+type Region struct{ Studio, Gemini, Antigravity string } // each: ok | blocked | error | signin
 
 func studioVerdict(href, text string) (verdict string, loaded bool) {
 	switch {
@@ -212,7 +212,7 @@ func (p *persist) holds(cond bool, d time.Duration) bool {
 
 var errSignedOut = errors.New("نشست Google منقضی شده؛ دوباره وارد شو")
 
-// verdictOf combines the two products according to what the user requires ("both" | "studio" | "gemini").
+// verdictOf combines the checked products according to what the user requires ("all" | "both" | "studio" | "gemini" | "antigravity").
 func verdictOf(need string, r Region) string {
 	var v []string
 	switch need {
@@ -220,6 +220,10 @@ func verdictOf(need string, r Region) string {
 		v = []string{r.Studio}
 	case "gemini":
 		v = []string{r.Gemini}
+	case "antigravity":
+		v = []string{r.Antigravity}
+	case "all":
+		v = []string{r.Studio, r.Gemini, r.Antigravity}
 	default:
 		v = []string{r.Studio, r.Gemini}
 	}

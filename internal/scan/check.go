@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	xnet "github.com/xtls/xray-core/common/net"
@@ -24,13 +25,14 @@ import (
 const reachURL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=x"
 
 type Result struct {
-	Name   string `json:"name"`
-	Link   string `json:"link"`
-	Status string `json:"status"` // ok | blocked | error
-	Ms     int64  `json:"ms"`     // connectivity latency through the chain
-	Studio string `json:"studio"` // AI Studio verdict: ok | blocked | error
-	Gemini string `json:"gemini"` // Gemini app verdict: ok | blocked | error
-	Err    string `json:"err,omitempty"`
+	Name        string `json:"name"`
+	Link        string `json:"link"`
+	Status      string `json:"status"` // ok | blocked | error | reachable
+	Ms          int64  `json:"ms"`     // connectivity latency through the chain
+	Studio      string `json:"studio"` // AI Studio verdict: ok | blocked | error
+	Gemini      string `json:"gemini"` // Gemini app verdict: ok | blocked | error
+	Antigravity string `json:"antigravity,omitempty"`
+	Err         string `json:"err,omitempty"`
 }
 
 // ChainRequest asks for a standalone client config of the chain base -> free.
@@ -168,21 +170,117 @@ func clientFor(inst *core.Instance, timeout time.Duration) *http.Client {
 	}}
 }
 
-// reach times one request to Google's API host through a running instance. A 400 ("API key not valid") is the
-// healthy answer; a 403 page means Google refused the exit IP outright.
-func reach(ctx context.Context, inst *core.Instance, timeout time.Duration) (int64, error) {
-	req, _ := http.NewRequestWithContext(ctx, "GET", reachURL, nil)
-	t0 := time.Now()
-	resp, err := clientFor(inst, timeout).Do(req)
+type probe struct {
+	name   string
+	method string
+	url    string
+	body   string
+	want   int
+}
+
+var antigravityProbes = []probe{
+	{
+		name:   "cloudcode-pa",
+		method: "POST",
+		url:    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+		body:   "{}",
+		want:   http.StatusUnauthorized,
+	},
+	{
+		name:   "daily-cloudcode-pa",
+		method: "POST",
+		url:    "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+		body:   "{}",
+		want:   http.StatusUnauthorized,
+	},
+	{
+		name:   "daily-sandbox",
+		method: "POST",
+		url:    "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:loadCodeAssist",
+		body:   "{}",
+		want:   http.StatusUnauthorized,
+	},
+	{
+		name:   "ag-updater",
+		method: "GET",
+		url:    "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/",
+		want:   http.StatusOK,
+	},
+}
+
+func doProbe(ctx context.Context, client *http.Client, p probe) (int, error) {
+	var body io.Reader
+	if p.body != "" {
+		body = strings.NewReader(p.body)
+	}
+	req, err := http.NewRequestWithContext(ctx, p.method, p.url, body)
+	if err != nil {
+		return 0, err
+	}
+	if p.body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, errors.New(shorten(err.Error()))
 	}
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
-	if resp.StatusCode != 400 {
-		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
+	return resp.StatusCode, nil
+}
+
+// reach times one request to Google's API host through a running instance. A 400 ("API key not valid") is the
+// healthy answer; a 403 page means Google refused the exit IP outright.
+func reach(ctx context.Context, inst *core.Instance, timeout time.Duration) (int64, error) {
+	t0 := time.Now()
+	code, err := doProbe(ctx, clientFor(inst, timeout), probe{method: "GET", url: reachURL, want: 400})
+	if err != nil {
+		return 0, err
+	}
+	if code != 400 {
+		return 0, fmt.Errorf("HTTP %d", code)
 	}
 	return time.Since(t0).Milliseconds(), nil
+}
+
+// checkAntigravity probes Antigravity's Cloud Code and auto-updater endpoints through the proxy client.
+// Any HTTP 403 marks the route as "blocked"; other failures (such as 502 from an unstable proxy) mark it "error".
+func checkAntigravity(ctx context.Context, client *http.Client, probes []probe) (string, string) {
+	type outcome struct {
+		name string
+		code int
+		want int
+		err  error
+	}
+	res := make([]outcome, len(probes))
+	var wg sync.WaitGroup
+	for i, p := range probes {
+		wg.Add(1)
+		go func(i int, p probe) {
+			defer wg.Done()
+			code, err := doProbe(ctx, client, p)
+			res[i] = outcome{name: p.name, code: code, want: p.want, err: err}
+		}(i, p)
+	}
+	wg.Wait()
+
+	var firstErr string
+	for _, o := range res {
+		if o.err == nil && o.code == http.StatusForbidden {
+			return "blocked", fmt.Sprintf("%s: HTTP 403", o.name)
+		}
+		if firstErr == "" {
+			if o.err != nil {
+				firstErr = fmt.Sprintf("%s: %s", o.name, o.err)
+			} else if o.code != o.want {
+				firstErr = fmt.Sprintf("%s: HTTP %d", o.name, o.code)
+			}
+		}
+	}
+	if firstErr != "" {
+		return "error", firstErr
+	}
+	return "ok", ""
 }
 
 func shorten(s string) string {
