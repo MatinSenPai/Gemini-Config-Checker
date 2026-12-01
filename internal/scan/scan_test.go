@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -96,13 +97,18 @@ func TestVerdictOf(t *testing.T) {
 		r    Region
 		want string
 	}{
-		{"both", Region{"ok", "ok"}, "ok"},
-		{"both", Region{"ok", "blocked"}, "blocked"}, // HK-style: Gemini ok, AI Studio blocked (and the reverse)
-		{"both", Region{"blocked", "ok"}, "blocked"},
-		{"both", Region{"ok", "error"}, "error"},
-		{"studio", Region{"ok", "blocked"}, "ok"},
-		{"gemini", Region{"blocked", "ok"}, "ok"},
-		{"", Region{"ok", "ok"}, "ok"}, // default requires both
+		{"both", Region{Studio: "ok", Gemini: "ok"}, "ok"},
+		{"both", Region{Studio: "ok", Gemini: "blocked"}, "blocked"}, // HK-style: Gemini ok, AI Studio blocked (and the reverse)
+		{"both", Region{Studio: "blocked", Gemini: "ok"}, "blocked"},
+		{"both", Region{Studio: "ok", Gemini: "error"}, "error"},
+		{"studio", Region{Studio: "ok", Gemini: "blocked"}, "ok"},
+		{"gemini", Region{Studio: "blocked", Gemini: "ok"}, "ok"},
+		{"antigravity", Region{Antigravity: "ok"}, "ok"},
+		{"antigravity", Region{Antigravity: "blocked"}, "blocked"},
+		{"all", Region{Studio: "ok", Gemini: "ok", Antigravity: "ok"}, "ok"},
+		{"all", Region{Studio: "ok", Gemini: "ok", Antigravity: "blocked"}, "blocked"},
+		{"all", Region{Studio: "ok", Gemini: "ok", Antigravity: "error"}, "error"},
+		{"", Region{Studio: "ok", Gemini: "ok"}, "ok"}, // default requires both
 	} {
 		if got := verdictOf(c.need, c.r); got != c.want {
 			t.Errorf("verdictOf(%q,%v) = %s, want %s", c.need, c.r, got, c.want)
@@ -433,5 +439,57 @@ func TestExtractProfileSpellings(t *testing.T) {
 		if err != nil || p.CipherSuites != suites {
 			t.Errorf("%s: got %q, %v", name, p.CipherSuites, err)
 		}
+	}
+}
+
+func TestCheckAntigravity(t *testing.T) {
+	var code1, code2 int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1internal:loadCodeAssist":
+			w.WriteHeader(code1)
+		default:
+			w.WriteHeader(code2)
+		}
+	}))
+	defer srv.Close()
+
+	probes := []probe{
+		{name: "cloudcode", method: "POST", url: srv.URL + "/v1internal:loadCodeAssist", body: "{}", want: http.StatusUnauthorized},
+		{name: "updater", method: "GET", url: srv.URL + "/", want: http.StatusOK},
+	}
+
+	code1, code2 = http.StatusUnauthorized, http.StatusOK
+	if st, msg := checkAntigravity(context.Background(), srv.Client(), probes); st != "ok" || msg != "" {
+		t.Fatalf("expected ok, got %q (%q)", st, msg)
+	}
+
+	code1, code2 = http.StatusForbidden, http.StatusOK
+	if st, msg := checkAntigravity(context.Background(), srv.Client(), probes); st != "blocked" || !strings.Contains(msg, "403") {
+		t.Fatalf("expected blocked on 403, got %q (%q)", st, msg)
+	}
+
+	code1, code2 = http.StatusUnauthorized, http.StatusBadGateway
+	if st, msg := checkAntigravity(context.Background(), srv.Client(), probes); st != "error" || !strings.Contains(msg, "502") {
+		t.Fatalf("expected error on 502, got %q (%q)", st, msg)
+	}
+}
+
+func TestBaseEdgeCases(t *testing.T) {
+	b := baseOf(t, freeTrojan)
+	freeNoStream := obj{"protocol": "vless", "settings": obj{"address": "1.2.3.4", "port": 443, "id": "u"}}
+	outs := chainOutbounds(b, freeNoStream)
+	if dialerOf(outs[0]) != "chain-base" {
+		t.Fatalf("expected free outbound without streamSettings to chain cleanly, got %v", outs[0])
+	}
+	vless := toClassic(clone(freeNoStream))
+	u := vless["settings"].(obj)["vnext"].([]obj)[0]["users"].([]obj)[0]
+	if u["encryption"] != "none" {
+		t.Fatalf("expected missing vless encryption to default to none, got %v", u["encryption"])
+	}
+	vmess := toClassic(obj{"protocol": "vmess", "settings": obj{"address": "1.2.3.4", "port": 443, "id": "u"}})
+	vu := vmess["settings"].(obj)["vnext"].([]obj)[0]["users"].([]obj)[0]
+	if vu["security"] != "auto" {
+		t.Fatalf("expected missing vmess security to default to auto, got %v", vu["security"])
 	}
 }

@@ -202,6 +202,10 @@ func chainOutbounds(b Base, free obj) []obj {
 	}
 	f := clone(free)
 	ss := sub(f, "streamSettings")
+	if ss == nil {
+		ss = obj{}
+		f["streamSettings"] = ss
+	}
 	so := sub(ss, "sockopt")
 	if so == nil {
 		so = obj{}
@@ -222,14 +226,16 @@ func toClassic(o obj) obj {
 	addr, port := s["address"], s["port"]
 	switch o["protocol"] {
 	case "vless":
-		u := obj{"id": s["id"], "encryption": firstNonEmpty(fmt.Sprint(s["encryption"]), "none"), "email": "t@t.tt"}
+		enc, _ := s["encryption"].(string)
+		u := obj{"id": s["id"], "encryption": firstNonEmpty(enc, "none"), "email": "t@t.tt"}
 		if f, _ := s["flow"].(string); f != "" {
 			u["flow"] = f
 		}
 		o["settings"] = obj{"vnext": []obj{{"address": addr, "port": port, "users": []obj{u}}}}
 	case "vmess":
+		sec, _ := s["security"].(string)
 		o["settings"] = obj{"vnext": []obj{{"address": addr, "port": port, "users": []obj{
-			{"id": s["id"], "alterId": 0, "security": firstNonEmpty(fmt.Sprint(s["security"]), "auto"), "email": "t@t.tt"}}}}}
+			{"id": s["id"], "alterId": 0, "security": firstNonEmpty(sec, "auto"), "email": "t@t.tt"}}}}}
 	case "trojan":
 		o["settings"] = obj{"servers": []obj{{"address": addr, "port": port, "password": s["password"]}}}
 	case "shadowsocks":

@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
@@ -359,7 +359,7 @@ body[data-level=simple] .cz[data-only=advanced] *,body[data-level=advanced] .cz[
             <p class="sub">پیش‌فرض‌ها برای یک سیستم معمولی مناسب‌اند.</p>
             <div class="grid">
               <div><label class="f" for="mode">نوع بررسی</label><select id="mode"><option value="region">ریجن با مرورگر لاگین‌شده (دقیق)</option><option value="reach">فقط اتصال (سریع، بدون لاگین و مرورگر)</option></select></div>
-              <div><label class="f" for="need">کانفیگ «سالم» یعنی</label><select id="need"><option value="both">AI Studio و Gemini هر دو آزاد</option><option value="studio">فقط AI Studio آزاد</option><option value="gemini">فقط Gemini آزاد</option></select></div>
+              <div><label class="f" for="need">کانفیگ «سالم» یعنی</label><select id="need"><option value="all">AI Studio، Gemini و Antigravity آزاد</option><option value="both">AI Studio و Gemini هر دو آزاد</option><option value="antigravity">فقط Antigravity (تست روت‌های ۴۰۳)</option><option value="studio">فقط AI Studio آزاد</option><option value="gemini">فقط Gemini آزاد</option></select></div>
               <div><label class="f" for="limit">حداکثر تعداد کانفیگ</label><input id="limit" type="number" min="1" value="60" class="mono"></div>
               <div><label class="f" for="bconc">بررسی همزمان با مرورگر</label><input id="bconc" type="number" min="1" max="12" value="4" class="mono"></div>
               <div><label class="f" for="conc">تست اتصال همزمان</label><input id="conc" type="number" min="1" max="100" value="20" class="mono"></div>
@@ -413,7 +413,7 @@ body[data-level=simple] .cz[data-only=advanced] *,body[data-level=advanced] .cz[
       <div class="bulk" id="bulk" hidden><span id="bulkN"></span><button class="btn sm" id="bulkCopy">کپی لینک‌های انتخاب‌شده</button></div>
 
       <div class="tw"><table>
-        <thead><tr><th class="c"><input type="checkbox" id="selAll" aria-label="انتخاب همه"></th><th>#</th><th>وضعیت</th><th>AI Studio</th><th>Gemini</th><th>پینگ</th><th>نام</th><th></th></tr></thead>
+        <thead><tr><th class="c"><input type="checkbox" id="selAll" aria-label="انتخاب همه"></th><th>#</th><th>وضعیت</th><th>AI Studio</th><th>Gemini</th><th>Antigravity</th><th>پینگ</th><th>نام</th><th></th></tr></thead>
         <tbody id="rows"></tbody></table>
         <div class="empty" id="empty"></div></div>
     </section>
@@ -537,7 +537,7 @@ function b64(s) { let bin = ''; new TextEncoder().encode(s).forEach(c => bin += 
 async function start() {
   const level = LEVEL, base = level === 'advanced' ? $('base').value.trim() : '';
   if (level === 'advanced' && !base) { toast('کانفیگ پایه را وارد کن'); $('base').focus(); return; }
-  if ($('mode').value === 'region' && S.auth !== 'ok') { tab('scan'); toast('اول با حساب Google وارد شو'); $('authBox').scrollIntoView({block: 'center'}); return; }
+  if ($('mode').value === 'region' && $('need').value !== 'antigravity' && S.auth !== 'ok') { tab('scan'); toast('اول با حساب Google وارد شو'); $('authBox').scrollIntoView({block: 'center'}); return; }
   try {
     await api.start({level, base, mode: $('mode').value, profile: profile(), source: document.querySelector('input[name=s]:checked').value, custom: $('custom').value.trim(),
       pasted: $('pasted').value, need: $('need').value, limit: +$('limit').value, browserConc: +$('bconc').value, concurrency: +$('conc').value, timeout: +$('to').value});
@@ -648,7 +648,7 @@ function renderRows() {
     tr.insertCell().append(cb); tr.cells[0].className = 'c';
     tr.insertCell().textContent = i + 1; tr.cells[1].className = 'rk';
     const st = tr.insertCell(), p = document.createElement('span'); p.className = 'pill ' + r.status; p.append(document.createElement('i'), PILL[r.status] || r.status); p.title = r.err || ''; st.append(p);
-    for (const k of ['studio', 'gemini']) { const c = tr.insertCell(), v = r[k]; if (v) { const t = document.createElement('span'); t.className = 'rg ' + v; t.textContent = v === 'ok' ? '✓ آزاد' : v === 'blocked' ? '✗ بلاک' : '؟'; c.append(t); } }
+    for (const k of ['studio', 'gemini', 'antigravity']) { const c = tr.insertCell(), v = r[k]; if (v) { const t = document.createElement('span'); t.className = 'rg ' + v; t.textContent = v === 'ok' ? '✓ آزاد' : v === 'blocked' ? '✗ بلاک' : '؟'; c.append(t); } }
     const ms = tr.insertCell();
     if (isGood(r)) { const w = document.createElement('div'); w.className = 'ms'; const bar = document.createElement('i'); bar.style.width = Math.max(6, 64 * (1 - r.ms / (maxMs * 1.15))) + 'px'; w.append(r.ms + ' ms', bar); ms.append(w); }
     const n = tr.insertCell(); n.className = 'nm'; const d = document.createElement('div'), bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = proto(r.link);
